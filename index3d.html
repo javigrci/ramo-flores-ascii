@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>un regalito :)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0c0a12; overflow: hidden; }
+  #scene { position: fixed; inset: 0; touch-action: none; }
+  #scene canvas { display: block; }
+  #msg {
+    position: fixed; left: 0; right: 0;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    margin: 0; padding: 0 16px; text-align: center; pointer-events: none;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: clamp(15px, 3.2vw, 26px); line-height: 1.35; font-weight: 600;
+    color: #f7b6d2; text-shadow: 0 0 12px rgba(255, 120, 180, 0.55);
+    animation: glow 4s ease-in-out infinite;
+  }
+  @keyframes glow { 0%, 100% { filter: hue-rotate(0deg); } 50% { filter: hue-rotate(-25deg); } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="scene" role="img" aria-label="Ramo de flores 3D girando"></div>
+<p id="msg">espero que te lo hayas pasado muuuuuuuuuuuuuuy bien este puente :)</p>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// ---- Utilidades ----
+function mulberry32(seed) {
+  let a = seed | 0;
+  return function () {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(21);
+const rnd = () => rng();
+const U = (a, b) => a + (b - a) * rnd();
+const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+
+// ---- Escena ----
+const container = document.getElementById("scene");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setClearColor(0x0c0a12, 1);
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0c0a12, 9, 18);
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+camera.position.set(0, 0.9, 7.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.35, 0);
+controls.enableDamping = true;
+controls.enablePan = false;
+controls.minDistance = 3.5;
+controls.maxDistance = 12;
+controls.update();
+
+scene.add(new THREE.AmbientLight(0xffe6f0, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 1.1);
+key.position.set(-3, 5, 4);
+scene.add(key);
+const rim = new THREE.PointLight(0xff5fa2, 2.2, 12);
+rim.position.set(3, 1.5, -2);
+scene.add(rim);
+
+// ---- Ramo ----
+const bouquet = new THREE.Group();
+scene.add(bouquet);
+
+const C = new THREE.Vector3(0, 0.55, 0);      // centro de la cúpula de flores
+const NECK = new THREE.Vector3(0, -0.6, 0);   // punto donde se juntan los tallos
+const D = 1.3;                                // radio de la cúpula
+const N = 18;
+const golden = Math.PI * (3 - Math.sqrt(5));
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+const FLOWER_TYPES = [
+  { name: "girasol",   petals: 14, len: 0.5,  width: 0.2,  cols: [0xf5c518, 0xffb300], center: 0x4a2a0c, cr: 0.2,  tilt: 0.2 },
+  { name: "lirio",     petals: 6,  len: 0.62, width: 0.26, cols: [0xf7a8cf, 0xffe0ef], center: 0xd9a441, cr: 0.1,  tilt: 0.5 },
+  { name: "clavel",    petals: 22, len: 0.36, width: 0.16, cols: [0xe0405a, 0xf57c94], center: 0xb0304a, cr: 0.12, tilt: 0.3 },
+  { name: "margarita", petals: 13, len: 0.5,  width: 0.14, cols: [0xffffff, 0xf2f2f2], center: 0xf2c230, cr: 0.14, tilt: 0.2 },
+  { name: "lila",      petals: 8,  len: 0.45, width: 0.2,  cols: [0x9b6bd6, 0xc49af0], center: 0xf2c230, cr: 0.1,  tilt: 0.4 },
+];
+const TULIP_COLS = [0xd7263d, 0xf06292, 0xffc93c];
+const tulipSlots = new Set([3, 8, 12, 16]);
+
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x3f8f3f, roughness: 0.7 });
+const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d3a, roughness: 0.6, side: THREE.DoubleSide });
+
+// Geometría de un pétalo: base en el origen, se extiende a lo largo de +Y
+function petalGeometry(width, len) {
+  const g = new THREE.SphereGeometry(1, 16, 10);
+  g.scale(width, len * 0.5, 0.04);
+  g.translate(0, len * 0.5, 0);
+  return g;
+}
+
+function makeFlower(type) {
+  const g = new THREE.Group();
+  const c0 = new THREE.Color(type.cols[0]);
+  const c1 = new THREE.Color(type.cols[1]);
+  const geo = petalGeometry(type.width, type.len);
+  for (let i = 0; i < type.petals; i++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.z = (i / type.petals) * Math.PI * 2;
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().lerpColors(c0, c1, rnd()),
+      roughness: 0.5,
+      side: THREE.DoubleSide,
+      emissive: c0,
+      emissiveIntensity: 0.08,
+    });
+    const petal = new THREE.Mesh(geo, mat);
+    petal.rotation.x = type.tilt;
+    if (type.name === "clavel") petal.scale.y = 0.85 + 0.3 * rnd(); // pétalos desiguales
+    pivot.add(petal);
+    g.add(pivot);
+  }
+  const center = new THREE.Mesh(
+    new THREE.SphereGeometry(type.cr, 20, 14),
+    new THREE.MeshStandardMaterial({ color: type.center, roughness: 0.8 })
+  );
+  center.scale.z = 0.5;
+  center.position.z = 0.04;
+  g.add(center);
+  return g;
+}
+
+function makeTulip(color) {
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.05, 0.02),
+    new THREE.Vector2(0.12, 0.16),
+    new THREE.Vector2(0.13, 0.3),
+    new THREE.Vector2(0.09, 0.36),
+    new THREE.Vector2(0.05, 0.34),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 32);
+  geo.rotateX(Math.PI / 2); // el eje del tulipán pasa a apuntar a +Z
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({ color, roughness: 0.4, side: THREE.DoubleSide, emissive: color, emissiveIntensity: 0.1 })
+  );
+  const g = new THREE.Group();
+  g.add(mesh);
+  return g;
+}
+
+// Cabezas de flor y tallos
+const heads = [];
+for (let i = 0; i < N; i++) {
+  const el = THREE.MathUtils.degToRad(88 - 60 * Math.sqrt(i / (N - 1)));
+  const az = i * golden;
+  const dir = new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+  heads.push({ pos: C.clone().addScaledVector(dir, D * U(0.92, 1.05)), dir });
+}
+
+let discI = 0;
+heads.forEach((h, idx) => {
+  const base = h.pos.clone().addScaledVector(h.dir, -0.1);
+  const mid = base.clone().lerp(NECK, 0.5);
+  mid.x += (rnd() - 0.5) * 0.12;
+  mid.z += (rnd() - 0.5) * 0.12;
+  const curve = new THREE.CatmullRomCurve3([base, mid, NECK]);
+  bouquet.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.03, 6), stemMat));
+
+  let head;
+  if (tulipSlots.has(idx)) {
+    const slot = [...tulipSlots].filter((s) => s < idx).length;
+    head = makeTulip(TULIP_COLS[slot % TULIP_COLS.length]);
+  } else {
+    head = makeFlower(FLOWER_TYPES[discI % FLOWER_TYPES.length]);
+    discI++;
+  }
+  head.position.copy(h.pos);
+  head.quaternion.setFromUnitVectors(Z_AXIS, h.dir);
+  bouquet.add(head);
+});
+
+// Hojas
+const leafGeo = new THREE.SphereGeometry(1, 16, 10);
+leafGeo.scale(0.14, 0.7, 0.03);
+leafGeo.translate(0, 0.7, 0);
+for (let i = 0; i < 12; i++) {
+  const a = ((i + 0.4) / 12) * Math.PI * 2;
+  const dir = new THREE.Vector3(Math.cos(a), 0.35, Math.sin(a)).normalize();
+  const leaf = new THREE.Mesh(leafGeo, leafMat);
+  leaf.position.copy(NECK).addScaledVector(dir, 0.04);
+  leaf.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  bouquet.add(leaf);
+}
+
+// Papel del envoltorio (cono)
+const paperPts = [];
+for (let i = 0; i <= 24; i++) {
+  const t = i / 24;
+  paperPts.push(new THREE.Vector2(0.12 + 0.72 * Math.pow(t, 1.2), -0.6 + 1.45 * t));
+}
+const paper = new THREE.Mesh(
+  new THREE.LatheGeometry(paperPts, 64),
+  new THREE.MeshStandardMaterial({ color: 0xf1e4d6, roughness: 0.7, side: THREE.DoubleSide, transparent: true, opacity: 0.94 })
+);
+bouquet.add(paper);
+
+// Lazo y cinta alrededor del cuello
+const ribbonY = -0.35;
+const ribbonR = 0.12 + 0.72 * Math.pow((ribbonY + 0.6) / 1.45, 1.2) + 0.02;
+const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xd7336b, roughness: 0.4 });
+const band = new THREE.Mesh(new THREE.TorusGeometry(ribbonR, 0.025, 10, 64), ribbonMat);
+band.rotation.x = Math.PI / 2;
+band.position.y = ribbonY;
+bouquet.add(band);
+for (const side of [-1, 1]) {
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 8, 40), ribbonMat);
+  loop.scale.set(1, 0.6, 1);
+  loop.position.set(side * 0.16, ribbonY + 0.02, ribbonR + 0.04);
+  loop.rotation.z = side * 0.35;
+  bouquet.add(loop);
+  const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.4), ribbonMat);
+  tail.position.set(side * 0.07, ribbonY - 0.2, ribbonR + 0.06);
+  tail.rotation.z = side * 0.2;
+  bouquet.add(tail);
+}
+
+// Gypsophila (puntitos blancos)
+const babyPos = [];
+for (let i = 0; i < 220; i++) {
+  const a = rnd() * Math.PI * 2;
+  const el = U(0.3, 1.4);
+  const rr = U(0.9, 1.4);
+  babyPos.push(C.x + rr * Math.cos(a) * Math.cos(el), C.y + rr * Math.sin(el), C.z + rr * Math.sin(a) * Math.cos(el));
+}
+const babyGeo = new THREE.BufferGeometry();
+babyGeo.setAttribute("position", new THREE.Float32BufferAttribute(babyPos, 3));
+bouquet.add(new THREE.Points(babyGeo, new THREE.PointsMaterial({
+  color: 0xffffff, size: 0.035, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false,
+})));
+
+// Brillos que parpadean (shader propio)
+const sparklePos = [];
+const sparklePhase = [];
+for (let i = 0; i < 60; i++) {
+  const a = rnd() * Math.PI * 2;
+  const rr = U(1.8, 2.3);
+  sparklePos.push(rr * Math.cos(a), U(-0.5, 2.2), rr * Math.sin(a));
+  sparklePhase.push(rnd() * Math.PI * 2);
+}
+const sparkleGeo = new THREE.BufferGeometry();
+sparkleGeo.setAttribute("position", new THREE.Float32BufferAttribute(sparklePos, 3));
+sparkleGeo.setAttribute("phase", new THREE.Float32BufferAttribute(sparklePhase, 1));
+const sparkleMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 }, uScale: { value: 600 } },
+  vertexShader: `
+    attribute float phase;
+    uniform float uTime;
+    uniform float uScale;
+    varying float vTw;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      float tw = 0.5 + 0.5 * sin(uTime * 2.0 + phase);
+      vTw = tw;
+      gl_PointSize = uScale * (0.035 + 0.05 * tw) / -mv.z;
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    varying float vTw;
+    void main() {
+      float d = length(gl_PointCoord - vec2(0.5));
+      if (d > 0.5) discard;
+      float a = (1.0 - d * 2.0) * (0.25 + 0.75 * vTw);
+      gl_FragColor = vec4(1.0, 0.86, 0.94, a);
+    }`,
+  transparent: true,
+  depthWrite: false,
+});
+bouquet.add(new THREE.Points(sparkleGeo, sparkleMat));
+
+// ---- Corazones flotando de fondo ----
+const heartShape = new THREE.Shape();
+heartShape.moveTo(0, 0.25);
+heartShape.bezierCurveTo(0, 0.25, -0.05, 0, -0.25, 0);
+heartShape.bezierCurveTo(-0.55, 0, -0.55, 0.35, -0.55, 0.35);
+heartShape.bezierCurveTo(-0.55, 0.55, -0.35, 0.77, 0, 0.95);
+heartShape.bezierCurveTo(0.35, 0.77, 0.55, 0.55, 0.55, 0.35);
+heartShape.bezierCurveTo(0.55, 0.35, 0.55, 0, 0.25, 0);
+heartShape.bezierCurveTo(0.1, 0, 0, 0.25, 0, 0.25);
+const heartGeo = new THREE.ExtrudeGeometry(heartShape, { depth: 0.02, bevelEnabled: false });
+heartGeo.scale(0.06, 0.06, 0.06);
+const hearts = [];
+for (let i = 0; i < 30; i++) {
+  const col = pick([0xa1305a, 0xc5447c, 0xff6fa8, 0xff8fc0, 0xe0508a]);
+  const mesh = new THREE.Mesh(heartGeo, new THREE.MeshStandardMaterial({
+    color: col, emissive: col, emissiveIntensity: 0.5, roughness: 0.4,
+  }));
+  scene.add(mesh);
+  hearts.push({
+    mesh,
+    x: U(-3, 3),
+    y: U(-1.8, 4),
+    z: -1.2 - rnd() * 1.5,
+    speed: U(0.15, 0.4),
+    phase: rnd() * Math.PI * 2,
+  });
+}
+
+// ---- Tamaño y responsividad ----
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  const portrait = w / h < 0.75;
+  camera.fov = portrait ? 52 : 42;
+  camera.position.z = portrait ? 8.6 : 6.2;
+  camera.updateProjectionMatrix();
+  sparkleMat.uniforms.uScale.value = (h * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+}
+window.addEventListener("resize", resize);
+resize();
+
+// ---- Bucle de animación ----
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+
+  bouquet.rotation.y = t * 0.5;
+  sparkleMat.uniforms.uTime.value = t;
+
+  for (const h of hearts) {
+    h.y += h.speed * dt;
+    if (h.y > 4) {
+      h.y = -1.8;
+      h.x = U(-3, 3);
+    }
+    h.mesh.position.set(h.x + Math.sin(t * 1.2 + h.phase) * 0.15, h.y, h.z);
+    h.mesh.rotation.z = Math.sin(t + h.phase) * 0.3;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
